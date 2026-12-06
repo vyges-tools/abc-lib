@@ -235,3 +235,30 @@ fn a_hand_built_gia_round_trips_through_the_frame() {
     assert_eq!(g.co_id(2), None);
     assert_eq!(g.object(g.object_count()), None);
 }
+
+/// ABC prints through C's buffered stdout and the caller's lines through Rust's; written to a file
+/// or a pipe, the C buffer flushed later put an engine's line inside an ABC statistics line (the
+/// first heddle -> Loom synthesis run, 2026-12-06). After `execute` returns, everything the
+/// command printed is out, so a line printed next follows it.
+#[test]
+fn a_commands_output_is_out_before_execute_returns() {
+    if std::env::var_os("VYGES_ABC_ORDER_CHILD").is_some() {
+        let mut abc = Abc::start().unwrap();
+        println!("before");
+        abc.execute(&format!("read_blif {}", data("counter.blif"))).unwrap();
+        // syn's first round trip: `&fraig -v` prints its SAT statistics with plain printf
+        abc.execute("strash; &get -n; &ps; &st; &fraig -v -w").unwrap();
+        println!("after");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_commands_output_is_out_before_execute_returns", "--nocapture",
+               "--test-threads", "1"])
+        .env("VYGES_ABC_ORDER_CHILD", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s:?} not in {text:?}"));
+    assert!(at("before") < at("mem ="), "{text:?}");
+    assert!(at("mem =") < at("after"), "ABC's output came after the next line: {text:?}");
+}

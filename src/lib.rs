@@ -21,6 +21,8 @@ mod ffi {
         pub fn vyges_abc_start() -> i32;
         pub fn vyges_abc_stop();
         pub fn vyges_abc_execute(command: *const c_char) -> i32;
+        /// libc's: with a null stream, flushes every C output stream.
+        pub fn fflush(stream: *mut c_void) -> i32;
         pub fn vyges_abc_execute_captured(command: *const c_char, path: *const c_char) -> i32;
         pub fn vyges_abc_prob_status() -> i32;
         pub fn vyges_abc_cex(po: *mut i32, frame: *mut i32) -> i32;
@@ -204,8 +206,17 @@ impl Abc {
 
     /// `Cmd_CommandExecute(frame, command)`: one ABC command line, as written.
     pub fn execute(&mut self, command: &str) -> Result<(), Error> {
+        use std::io::Write;
         let c = CString::new(command).map_err(|_| Error::Nul(command.to_string()))?;
+        // ABC prints through C's stdout and a caller through Rust's, two buffers on one file. Each
+        // is emptied at the boundary so the log keeps the order things happened in: the reference
+        // prints its own lines through C stdio too, where the order holds by itself.
+        let _ = std::io::stdout().flush();
+        // SAFETY: `c` is a NUL-terminated string alive for the call; ABC's frame is held by this
+        // session's lock, so no other thread runs a command meanwhile.
         let code = unsafe { ffi::vyges_abc_execute(c.as_ptr() as *const c_char) };
+        // SAFETY: fflush(NULL) is defined by C to flush every output stream; it takes no pointer.
+        unsafe { ffi::fflush(std::ptr::null_mut()) };
         if code == 0 {
             Ok(())
         } else {
